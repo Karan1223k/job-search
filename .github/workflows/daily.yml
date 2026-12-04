@@ -1,25 +1,13 @@
-name: Daily job search
+name: Job search
 
 on:
-  schedule:
-    # GitHub may delay or drop scheduled runs under load, so later backup slots retry; the guard
-    # step below makes sure only the first successful run of the day sends the email.
-    - cron: "30 3 * * *"   # 09:00 IST (03:30 UTC)
-    - cron: "52 3 * * *"   # 09:22 IST backup
-    - cron: "37 4 * * *"   # 10:07 IST backup
-    - cron: "13 6 * * *"   # 11:43 IST backup
-  workflow_dispatch:         # manual "Run workflow" button, and the Apps Script morning timer
-    inputs:
-      force:
-        description: "Run even if today's email already went out"
-        type: boolean
-        default: true        # the button always runs; the Apps Script timer sends false
+  workflow_dispatch:         # run it from the Actions tab with the "Run workflow" button
 
 permissions:
-  contents: write            # to commit sent_jobs.json / last_run.txt back
+  contents: write            # to commit sent_jobs.json back
 
 concurrency:
-  group: daily-job-search
+  group: job-search
   cancel-in-progress: false
 
 jobs:
@@ -29,28 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Skip if today's email already went out
-        id: guard
-        run: |
-          today=$(TZ=Asia/Kolkata date +%F)
-          if [ "${{ inputs.force }}" != "true" ] && [ "$(cat last_run.txt 2>/dev/null)" = "$today" ]; then
-            echo "Already ran today ($today); skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/setup-python@v5
-        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
 
-      - if: steps.guard.outputs.skip != 'true'
-        run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt
 
       - name: Search, update sheet, send email
-        if: steps.guard.outputs.skip != 'true'
         env:
           SHEET_WEBAPP_URL: ${{ secrets.SHEET_WEBAPP_URL }}
           SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
@@ -58,13 +32,11 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python main.py
 
-      - name: Save emailed jobs and today's run date
-        if: steps.guard.outputs.skip != 'true'
+      - name: Save emailed jobs
         run: |
-          TZ=Asia/Kolkata date +%F > last_run.txt
           git config user.name "job-search-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add sent_jobs.json last_run.txt ibm_seen.json
-          git diff --cached --quiet || git commit -m "Daily run $(TZ=Asia/Kolkata date +%F)"
+          git add sent_jobs.json ibm_seen.json
+          git diff --cached --quiet || git commit -m "Run $(TZ=Asia/Kolkata date +%F)"
           git pull --rebase --quiet
           git push
