@@ -404,14 +404,62 @@ def amazon(c, cutoff):
     return jobs
 
 
-# --- IBM (its own search API; it gives no posting date, so a job counts as posted on the day we first see it) ---
+# --- Apple (jobs.apple.com renders on the client; search results and job details sit in the page's hydration JSON) ---
 
-IBM_SEEN_FILE = Path(__file__).parent / "ibm_seen.json"
-_ibm_seen = None
+def _apple_data(page: str) -> dict:
+    m = re.search(r"window\.__staticRouterHydrationData\s*=\s*JSON\.parse\((\".*?\")\);", page, re.S)
+    return json.loads(json.loads(m.group(1)))["loaderData"]
 
+
+def apple(c, cutoff):
+    jobs, page = [], 1
+    while page <= 30:
+        r = session.get("https://jobs.apple.com/en-in/search",
+                        params={"location": "india-INDC", "sort": "newest", "page": page}, timeout=TIMEOUT)
+        r.raise_for_status()
+        posts = _apple_data(r.text)["search"].get("searchResults") or []
+        for j in posts:
+            posted = datetime.strptime(j["postingDate"], "%d %b %Y").replace(tzinfo=timezone.utc)
+            if posted.date() < cutoff.date():
+                return jobs
+            url = f"https://jobs.apple.com/en-in/details/{j['positionId']}/{j['transformedPostingTitle']}"
+            names = [l.get("name") for l in j.get("locations") or [] if l.get("name")]
+            loc = " | ".join(names if "India" in names else names + ["India"])
+            jobs.append(Job(c["name"], c["careers_url"], j["postingTitle"], url, loc, posted,
+                            _detail={"kind": "apple", "url": url}))
+        if len(posts) < 20:
+            return jobs
+        page += 1
+    return jobs
+
+
+# --- First-seen dates, for sources that give no posting date: a job counts as posted the day we first see it ---
+
+SEEN_FILE = Path(__file__).parent / "first_seen.json"
+_seen = None
+
+
+def _first_seen(company: str, urls) -> dict:
+    """Map each url to the date we first saw it. A company's first run marks everything as old."""
+    global _seen
+    if _seen is None:
+        _seen = json.loads(SEEN_FILE.read_text()) if SEEN_FILE.exists() else {}
+    today = datetime.now(timezone.utc).date().isoformat()
+    known = _seen.get(company)
+    mine = _seen.setdefault(company, {})
+    for url in urls:
+        mine.setdefault(url, today if known is not None else "2000-01-01")
+    return {u: datetime.fromisoformat(mine[u]).replace(tzinfo=timezone.utc) for u in urls}
+
+
+def save_first_seen() -> None:
+    if _seen is not None:
+        SEEN_FILE.write_text(json.dumps(_seen, indent=0, sort_keys=True))
+
+
+# --- IBM (its own search API, no posting dates) ---
 
 def ibm(c, cutoff):
-    global _ibm_seen
     found, offset = {}, 0
     while offset < 5000:
         body = {"appId": "careers", "scopes": ["careers2"], "query": {"bool": {"must": []}},
@@ -424,24 +472,30 @@ def ibm(c, cutoff):
         if not hits["hits"] or offset >= hits["total"]["value"]:
             break
 
-    known = json.loads(IBM_SEEN_FILE.read_text()) if IBM_SEEN_FILE.exists() else None
-    today = datetime.now(timezone.utc).date().isoformat()
-    seen, jobs = dict(known or {}), []
-    for url, j in found.items():
-        # With no history yet, everything listed today is treated as old, so only later arrivals count as new.
-        first = seen.setdefault(url, today if known is not None else "2000-01-01")
-        posted = datetime.fromisoformat(first).replace(tzinfo=timezone.utc)
-        if posted.date() < cutoff.date():
+    posted = _first_seen(c["name"], found)
+    return [Job(c["name"], c["careers_url"], j["title"], url, f"{j.get('field_keyword_19') or ''} | India", posted[url],
+                strip_html(j.get("body") or ""))
+            for url, j in found.items() if posted[url].date() >= cutoff.date()]
+
+
+# --- Juspay (its careers page API; no posting dates, but it gives the years of experience) ---
+
+def juspay(c, cutoff):
+    found = {}
+    for j in _get("https://joinus.juspay.in/api/careerJobOpening?limit=1000")["allJobs"]:
+        if j.get("opening_status") is False or j.get("is_global"):
             continue
-        jobs.append(Job(c["name"], c["careers_url"], j["title"], url, f"{j.get('field_keyword_19') or ''} | India", posted,
-                        strip_html(j.get("body") or "")))
-    _ibm_seen = seen
+        found.setdefault(f"https://joinus.juspay.in/?jobId={j['job_id']}", j)  # juspay.io has pages only for global jobs; one entry per job type, so dedupe
+    posted = _first_seen(c["name"], found)
+    jobs = []
+    for url, j in found.items():
+        if posted[url].date() < cutoff.date():
+            continue
+        exp = j.get("experience_year")
+        desc = (f"Required experience: {exp} years\n" if exp is not None else "") + strip_html(j.get("job_description_career") or "")
+        jobs.append(Job(c["name"], c["careers_url"], j["job_title"].strip(), url, f"{j.get('job_location') or ''} | India",
+                        posted[url], desc))
     return jobs
-
-
-def save_ibm_seen() -> None:
-    if _ibm_seen is not None:
-        IBM_SEEN_FILE.write_text(json.dumps(_ibm_seen, indent=0, sort_keys=True))
 
 
 # --- Keka (Indian HR suite; the careers widget feed has descriptions and an experience field) ---
@@ -650,7 +704,7 @@ def fetch_company(c, cutoff, max_days):
                 "successfactors": successfactors, "mercedes": mercedes, "peoplestrong": peoplestrong,
                 "oracle": oracle, "eightfold": eightfold, "jibe": jibe, "amazon": amazon, "ibm": ibm,
                 "keka": keka, "freshteam": freshteam, "workable": workable, "rippling": rippling,
-                "jobpages": jobpages, "ainterviews": ainterviews, "gem": gem}[c["ats"]](c, cutoff)
+                "jobpages": jobpages, "ainterviews": ainterviews, "gem": gem, "juspay": juspay, "apple": apple}[c["ats"]](c, cutoff)
     return _mark_remote_india(jobs) if c.get("remote_india") else jobs
 
 
@@ -667,6 +721,13 @@ def load_description(job: Job) -> None:
             time.sleep(2 + 3 * attempt)
         r.raise_for_status()
         job.description = strip_html(re.sub(r"<(script|style)\b.*?</\1>", " ", r.text, flags=re.S | re.I))
+        return
+    if d["kind"] == "apple":
+        r = session.get(d["url"], timeout=TIMEOUT)
+        r.raise_for_status()
+        info = _apple_data(r.text)["jobDetails"]["jobsData"]
+        job.description = "\n".join(strip_html(info.get(k) or "") for k in
+                                    ("jobSummary", "description", "minimumQualifications", "preferredQualifications"))
         return
     if d["kind"] == "workday":
         with _workday_slots:

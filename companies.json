@@ -1057,6 +1057,14 @@
   "careers_url": "https://citi.wd5.myworkdayjobs.com/2"
  },
  {
+  "name": "Commonwealth Bank",
+  "ats": "workday",
+  "host": "cba.wd3.myworkdayjobs.com",
+  "tenant": "cba",
+  "site": "CommBank_Careers",
+  "careers_url": "https://cba.wd3.myworkdayjobs.com/CommBank_Careers"
+ },
+ {
   "name": "CME Group",
   "ats": "workday",
   "host": "cmegroup.wd1.myworkdayjobs.com",
@@ -1715,6 +1723,13 @@
   "careers_url": "https://apply.careers.microsoft.com/careers"
  },
  {
+  "name": "Eightfold",
+  "ats": "eightfold",
+  "host": "app.eightfold.ai",
+  "domain": "eightfold.ai",
+  "careers_url": "https://app.eightfold.ai/careers"
+ },
+ {
   "name": "Thomson Reuters",
   "ats": "workday",
   "host": "thomsonreuters.wd5.myworkdayjobs.com",
@@ -1752,6 +1767,13 @@
   "host": "ibqbjb.fa.ocs.oraclecloud.com",
   "site": "Honeywell",
   "careers_url": "https://careers.honeywell.com/en/sites/Honeywell/jobs"
+ },
+ {
+  "name": "Nokia",
+  "ats": "oracle",
+  "host": "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com",
+  "site": "CX_1",
+  "careers_url": "https://jobs.nokia.com/en/sites/CX_1/jobs"
  },
  {
   "name": "TrueFoundry",
@@ -1944,5 +1966,22 @@
   "ats": "successfactors",
   "host": "jobs.chargebee.com",
   "careers_url": "https://jobs.chargebee.com/"
+ },
+ {
+  "name": "Juspay",
+  "ats": "juspay",
+  "careers_url": "https://juspay.io/careers"
+ },
+ {
+  "name": "Apple",
+  "ats": "apple",
+  "careers_url": "https://jobs.apple.com/en-in/search?location=india-INDC"
+ },
+ {
+  "name": "Texas Instruments",
+  "ats": "oracle",
+  "host": "edbz.fa.us2.oraclecloud.com",
+  "site": "CX",
+  "careers_url": "https://careers.ti.com/en/sites/CX/jobs"
  }
 ]
