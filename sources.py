@@ -26,7 +26,7 @@ INDIA_COUNTRY_ID = "c4f78be1a8f14da0ab49ce1162348a5e"  # Workday's global refere
 session = requests.Session()
 session.headers.update(UA)
 # Workday rate-limits description requests across tenants; too many at once gets 429s even after retries.
-_workday_slots = threading.Semaphore(4)
+_workday_slots = threading.Semaphore(1)  # one Workday request at a time; bursts trip its bot check
 _adapter = requests.adapters.HTTPAdapter(pool_connections=64, pool_maxsize=32)
 session.mount("https://", _adapter)
 
@@ -216,6 +216,11 @@ def save_workday_state() -> None:
 
 
 def workday(c, cutoff, max_days):
+    with _workday_slots:  # one Workday company at a time
+        return _workday(c, cutoff, max_days)
+
+
+def _workday(c, cutoff, max_days):
     host, tenant, site = c["host"], c["tenant"], c["site"]
     api = f"https://{host}/wday/cxs/{tenant}/{site}"
     if c["name"] in _wd_state["facets"]:
