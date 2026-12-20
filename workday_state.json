@@ -4,11 +4,16 @@
   "Deutsche Bank": "2026-12-20",
   "Diageo": "2026-12-20",
   "Fiserv": "2026-12-20",
+  "GE HealthCare": "2026-12-20",
   "Harman": "2026-12-20",
   "Logitech": "2026-12-20"
  },
  "facets": {
   "AstraZeneca": null,
+  "Ciena": [
+   "Location_Country",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ],
   "Cigna": [
    "Location_Country",
    "c4f78be1a8f14da0ab49ce1162348a5e"
@@ -22,6 +27,7 @@
    "c4f78be1a8f14da0ab49ce1162348a5e"
   ],
   "Fiserv": null,
+  "GE HealthCare": null,
   "Harman": null,
   "Logitech": [
    "locationCountry",
