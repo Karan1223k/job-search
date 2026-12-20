@@ -1,0 +1,31 @@
+{
+ "checked": {
+  "AstraZeneca": "2026-12-20",
+  "Deutsche Bank": "2026-12-20",
+  "Diageo": "2026-12-20",
+  "Fiserv": "2026-12-20",
+  "Harman": "2026-12-20",
+  "Logitech": "2026-12-20"
+ },
+ "facets": {
+  "AstraZeneca": null,
+  "Cigna": [
+   "Location_Country",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ],
+  "Deutsche Bank": [
+   "Country",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ],
+  "Diageo": [
+   "Location_Country",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ],
+  "Fiserv": null,
+  "Harman": null,
+  "Logitech": [
+   "locationCountry",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ]
+ }
+}

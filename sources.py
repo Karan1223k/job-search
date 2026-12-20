@@ -50,10 +50,18 @@ def strip_html(text: str) -> str:
     return re.sub(r"[ \t\xa0]+", " ", text).strip()
 
 
+class WorkdayBlocked(Exception):
+    """Workday's Cloudflare showed a bot check for this company; it waits for the next run."""
+
+
 def _send(method, url, **kw):
     """Make a request, waiting and retrying if the site says we're going too fast."""
+    is_workday = "myworkdayjobs.com" in url
     for attempt in range(6):
         r = session.request(method, url, timeout=TIMEOUT, **kw)
+        # A 429 from Workday is a Cloudflare bot check (per company, not a rate limit); retrying only keeps us flagged.
+        if is_workday and (r.status_code == 429 or r.headers.get("Cf-Mitigated") == "challenge"):
+            raise WorkdayBlocked(f"blocked ({r.status_code})")
         if r.status_code != 429 or attempt == 5:
             break
         wait = r.headers.get("Retry-After", "")
@@ -178,11 +186,45 @@ def _find_india_facet(facets):
     return None
 
 
+# Workday's bot check trips on request volume, so each run asks as little as it can:
+# the India filter of each company is saved, and only the companies checked longest ago are fetched.
+WORKDAY_FILE = Path(__file__).parent / "workday_state.json"
+_wd_state = json.loads(WORKDAY_FILE.read_text()) if WORKDAY_FILE.exists() else {}
+_wd_state.setdefault("facets", {})   # company -> [facetParameter, id], or null when it has no India filter
+_wd_state.setdefault("checked", {})  # company -> date of its last successful fetch
+_wd_lock = threading.Lock()
+
+
+def pick_workday(companies, max_days):
+    """Half of the Workday companies per run, longest unchecked first, plus any at risk of missing jobs."""
+    wd = sorted((c for c in companies if c["ats"] == "workday"), key=lambda c: _wd_state["checked"].get(c["name"], ""))
+    today = datetime.now(timezone.utc).date()
+    overdue = (today - timedelta(days=max_days - 2)).isoformat()  # a gap past max_days would miss jobs
+    picked = {c["name"] for c in wd[: (len(wd) + 1) // 2]}
+    picked |= {c["name"] for c in wd if "" < _wd_state["checked"].get(c["name"], "") <= overdue}
+    return [c for c in companies if c["ats"] != "workday" or c["name"] in picked]
+
+
+def unmark_workday(company):
+    """Some of its descriptions didn't load, so check it again on the next run."""
+    with _wd_lock:
+        _wd_state["checked"].pop(company, None)
+
+
+def save_workday_state() -> None:
+    WORKDAY_FILE.write_text(json.dumps(_wd_state, indent=1, sort_keys=True))
+
+
 def workday(c, cutoff, max_days):
     host, tenant, site = c["host"], c["tenant"], c["site"]
     api = f"https://{host}/wday/cxs/{tenant}/{site}"
-    first = _post(f"{api}/jobs", {"limit": 20, "offset": 0, "searchText": "", "appliedFacets": {}})
-    facet = _find_india_facet(first.get("facets"))
+    if c["name"] in _wd_state["facets"]:
+        facet = _wd_state["facets"][c["name"]]
+    else:
+        first = _post(f"{api}/jobs", {"limit": 20, "offset": 0, "searchText": "", "appliedFacets": {}})
+        facet = _find_india_facet(first.get("facets"))
+        with _wd_lock:
+            _wd_state["facets"][c["name"]] = list(facet) if facet else None
     applied = {facet[0]: [facet[1]]} if facet else {}
     search = "" if facet else "India"
 
@@ -190,8 +232,12 @@ def workday(c, cutoff, max_days):
     while offset < 1000:
         try:
             d = _post(f"{api}/jobs", {"limit": 20, "offset": offset, "searchText": search, "appliedFacets": applied})
+        except WorkdayBlocked:
+            raise  # a partial list would be marked as checked
         except requests.RequestException:
             if not offset:
+                with _wd_lock:  # maybe the saved filter went stale; look it up again next time
+                    _wd_state["facets"].pop(c["name"], None)
                 raise
             break  # keep the pages we already have
         posts = d.get("jobPostings") or []
@@ -214,6 +260,8 @@ def workday(c, cutoff, max_days):
         offset += 20
         if total and offset >= total:
             break
+    with _wd_lock:
+        _wd_state["checked"][c["name"]] = datetime.now(timezone.utc).date().isoformat()
     return jobs
 
 

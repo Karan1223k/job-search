@@ -25,15 +25,27 @@ log = logging.getLogger("jobs")
 
 
 def fetch_all(companies, cutoff):
+    wd_total = sum(c["ats"] == "workday" for c in companies)
+    companies = sources.pick_workday(companies, config.MAX_AGE_DAYS)
+    wd_picked = sum(c["ats"] == "workday" for c in companies)
+    log.info("checking %d of %d Workday companies this run", wd_picked, wd_total)
+    skipped = []
+
     def one(c):
         try:
             return sources.fetch_company(c, cutoff, config.MAX_AGE_DAYS)
+        except sources.WorkdayBlocked:
+            skipped.append(c["name"])
         except Exception as e:
             log.warning("%s (%s): %s", c["name"], c["ats"], str(e)[:120])
-            return []
+        return []
 
     with ThreadPoolExecutor(16) as ex:
-        return [j for jobs in ex.map(one, companies) for j in jobs]
+        jobs = [j for jobs in ex.map(one, companies) for j in jobs]
+    if skipped:
+        log.warning("Workday blocked %d companies; they're first in line next run: %s",
+                    len(skipped), ", ".join(sorted(skipped)))
+    return jobs
 
 
 def filter_jobs(jobs):
@@ -47,6 +59,8 @@ def filter_jobs(jobs):
     def load(j):
         try:
             sources.load_description(j)
+        except sources.WorkdayBlocked:
+            j.description_failed = True
         except Exception as e:
             log.warning("description failed for %s: %s", j.url, str(e)[:120])
             j.description_failed = True
@@ -59,6 +73,9 @@ def filter_jobs(jobs):
     failed = [j for j in candidates if getattr(j, "description_failed", False)]
     if failed:
         log.info("skipping %d jobs whose description didn't load", len(failed))
+    for j in failed:
+        if j._detail.get("kind") == "workday":
+            sources.unmark_workday(j.company)
     candidates = [j for j in candidates if not getattr(j, "description_failed", False)]
     stack = [j for j in candidates if not matching.stack_ok(j)]
     for j in stack:
@@ -138,6 +155,7 @@ def main():
         sent.setdefault(j.url, today)  # keep the date it was first emailed
     SENT_FILE.write_text(json.dumps(sent, indent=1, sort_keys=True))
     sources.save_first_seen()
+    sources.save_workday_state()
 
 
 if __name__ == "__main__":
