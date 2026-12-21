@@ -3,12 +3,17 @@
   "AstraZeneca": "2026-12-20",
   "Deutsche Bank": "2026-12-20",
   "Diageo": "2026-12-20",
+  "FIS": "2026-12-21",
   "Fiserv": "2026-12-20",
   "GE HealthCare": "2026-12-20",
   "Harman": "2026-12-20",
   "Logitech": "2026-12-20"
  },
  "facets": {
+  "Adobe": [
+   "locationCountry",
+   "c4f78be1a8f14da0ab49ce1162348a5e"
+  ],
   "AstraZeneca": null,
   "Ciena": [
    "Location_Country",
@@ -26,6 +31,7 @@
    "Location_Country",
    "c4f78be1a8f14da0ab49ce1162348a5e"
   ],
+  "FIS": null,
   "Fiserv": null,
   "GE HealthCare": null,
   "Harman": null,
