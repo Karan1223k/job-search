@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -19,14 +20,15 @@ from pathlib import Path
 
 import requests
 
+import config
+
 UA = {"User-Agent": "Mozilla/5.0 (job-search-bot)", "Content-Type": "application/json"}
-TIMEOUT = 30
+TIMEOUT = (10, 30)  # seconds to connect, seconds to wait for data
 INDIA_COUNTRY_ID = "c4f78be1a8f14da0ab49ce1162348a5e"  # Workday's global reference id for India
 
 session = requests.Session()
 session.headers.update(UA)
-# Workday rate-limits description requests across tenants; too many at once gets 429s even after retries.
-_workday_slots = threading.Semaphore(1)  # one Workday request at a time; bursts trip its bot check
+_workday_slots = threading.Semaphore(1)  # one Workday company or description at a time; bursts trip its bot check
 _adapter = requests.adapters.HTTPAdapter(pool_connections=64, pool_maxsize=32)
 session.mount("https://", _adapter)
 
@@ -186,22 +188,31 @@ def _find_india_facet(facets):
     return None
 
 
-# Workday's bot check trips on request volume, so each run asks as little as it can:
-# the India filter of each company is saved, and only the companies checked longest ago are fetched.
+# Workday's bot check trips on request volume, so each run asks as little as it can: a few companies with
+# pauses between them, giving up after a few blocks in a row. The India filter of each company is saved.
 WORKDAY_FILE = Path(__file__).parent / "workday_state.json"
 _wd_state = json.loads(WORKDAY_FILE.read_text()) if WORKDAY_FILE.exists() else {}
 _wd_state.setdefault("facets", {})   # company -> [facetParameter, id], or null when it has no India filter
 _wd_state.setdefault("checked", {})  # company -> date of its last successful fetch
+_wd_state.setdefault("tried", {})    # company -> time of its last attempt, blocked or not
 _wd_lock = threading.Lock()
+_wd_blocks = 0   # blocks in a row this run
+_wd_last = None  # when the last Workday turn ended
 
 
-def pick_workday(companies, max_days):
-    """Half of the Workday companies per run, longest unchecked first, plus any at risk of missing jobs."""
-    wd = sorted((c for c in companies if c["ats"] == "workday"), key=lambda c: _wd_state["checked"].get(c["name"], ""))
-    today = datetime.now(timezone.utc).date()
-    overdue = (today - timedelta(days=max_days - 2)).isoformat()  # a gap past max_days would miss jobs
-    picked = {c["name"] for c in wd[: (len(wd) + 1) // 2]}
-    picked |= {c["name"] for c in wd if "" < _wd_state["checked"].get(c["name"], "") <= overdue}
+class WorkdayStopped(WorkdayBlocked):
+    """Not asked at all, because Workday had already blocked several requests in a row this run."""
+
+
+def pick_workday(companies):
+    """A few Workday companies per run, longest untried first.
+
+    Ordered by attempt rather than success, so companies that keep getting blocked don't hold up the rest."""
+    def last(c):
+        return _wd_state["tried"].get(c["name"]) or _wd_state["checked"].get(c["name"], "")
+
+    wd = sorted((c for c in companies if c["ats"] == "workday"), key=last)
+    picked = {c["name"] for c in wd[:config.WORKDAY_PER_RUN]}
     return [c for c in companies if c["ats"] != "workday" or c["name"] in picked]
 
 
@@ -209,14 +220,36 @@ def unmark_workday(company):
     """Some of its descriptions didn't load, so check it again on the next run."""
     with _wd_lock:
         _wd_state["checked"].pop(company, None)
+        _wd_state["tried"].pop(company, None)
 
 
 def save_workday_state() -> None:
     WORKDAY_FILE.write_text(json.dumps(_wd_state, indent=1, sort_keys=True))
 
 
+@contextmanager
+def _workday_turn():
+    """Wait for our turn and a pause since the last one; refuse once Workday has blocked us too often."""
+    global _wd_blocks, _wd_last
+    with _workday_slots:
+        if _wd_blocks >= config.WORKDAY_MAX_BLOCKS:
+            raise WorkdayStopped("stopped for this run")
+        if _wd_last is not None:
+            time.sleep(max(0, _wd_last + config.WORKDAY_PAUSE_SECONDS - time.monotonic()))
+        try:
+            yield
+            _wd_blocks = 0
+        except WorkdayBlocked:
+            _wd_blocks += 1
+            raise
+        finally:
+            _wd_last = time.monotonic()
+
+
 def workday(c, cutoff, max_days):
-    with _workday_slots:  # one Workday company at a time
+    with _workday_turn():
+        with _wd_lock:
+            _wd_state["tried"][c["name"]] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return _workday(c, cutoff, max_days)
 
 
@@ -783,7 +816,7 @@ def load_description(job: Job) -> None:
                                     ("jobSummary", "description", "minimumQualifications", "preferredQualifications"))
         return
     if d["kind"] == "workday":
-        with _workday_slots:
+        with _workday_turn():
             data = _get(d["url"])
     else:
         data = _get(d["url"])

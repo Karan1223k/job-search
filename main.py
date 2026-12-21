@@ -26,25 +26,30 @@ log = logging.getLogger("jobs")
 
 def fetch_all(companies, cutoff):
     wd_total = sum(c["ats"] == "workday" for c in companies)
-    companies = sources.pick_workday(companies, config.MAX_AGE_DAYS)
+    companies = sources.pick_workday(companies)
     wd_picked = sum(c["ats"] == "workday" for c in companies)
     log.info("checking %d of %d Workday companies this run", wd_picked, wd_total)
-    skipped = []
+    blocked, untried = [], []
 
     def one(c):
         try:
             return sources.fetch_company(c, cutoff, config.MAX_AGE_DAYS)
+        except sources.WorkdayStopped:
+            untried.append(c["name"])
         except sources.WorkdayBlocked:
-            skipped.append(c["name"])
+            blocked.append(c["name"])
         except Exception as e:
             log.warning("%s (%s): %s", c["name"], c["ats"], str(e)[:120])
         return []
 
     with ThreadPoolExecutor(16) as ex:
         jobs = [j for jobs in ex.map(one, companies) for j in jobs]
-    if skipped:
-        log.warning("Workday blocked %d companies; they're first in line next run: %s",
-                    len(skipped), ", ".join(sorted(skipped)))
+    if blocked:
+        log.warning("Workday blocked %d companies; they go to the back of the line: %s",
+                    len(blocked), ", ".join(sorted(blocked)))
+    if untried:
+        log.warning("stopped asking Workday after %d blocks in a row; first in line next run: %s",
+                    config.WORKDAY_MAX_BLOCKS, ", ".join(sorted(untried)))
     return jobs
 
 

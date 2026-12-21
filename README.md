@@ -56,4 +56,6 @@ For a full local run, put `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `SHEET_WEBAPP_U
   the day sends the email. The manual "Run workflow" button always runs.
 - Scheduled workflows are paused by GitHub after 60 days without repo activity; the daily
   commit of `last_run.txt` keeps the repo active.
+- Workday blocks clients that ask too much, so each run tries only a few Workday companies, with pauses,
+  and stops after a few blocks in a row (`WORKDAY_*` in `config.py`). Progress is in `workday_state.json`.
 - To add a company, add an entry to `companies.json` following the existing ones.

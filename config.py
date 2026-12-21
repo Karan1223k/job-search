@@ -9,6 +9,11 @@ MAX_AGE_DAYS = 5          # only jobs posted within this many days
 MAX_MIN_EXPERIENCE_YEARS = 1  # reject jobs whose minimum experience is above this ("2-5 yrs" and "2+ yrs" fail; "0-2", "1-3" pass)
 TOP_N_EMAIL = 10
 
+# Workday's bot check blocks us when we ask too much, so go slowly and give up early.
+WORKDAY_PER_RUN = 8         # companies tried per run, longest untried first
+WORKDAY_PAUSE_SECONDS = 5   # wait between companies (and between job descriptions)
+WORKDAY_MAX_BLOCKS = 3      # stop asking Workday for this run after this many blocks in a row
+
 # A location must match this to count as India.
 INDIA_RE = re.compile(
     r"\bindia\b|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|gurgaon|gurugram|noida|"
