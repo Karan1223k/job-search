@@ -352,12 +352,6 @@
   "careers_url": "https://job-boards.greenhouse.io/coinbase"
  },
  {
-  "name": "Coursera",
-  "ats": "greenhouse",
-  "token": "coursera",
-  "careers_url": "https://job-boards.greenhouse.io/coursera"
- },
- {
   "name": "Databricks",
   "ats": "greenhouse",
   "token": "databricks",
@@ -1958,5 +1952,11 @@
   "host": "edbz.fa.us2.oraclecloud.com",
   "site": "CX",
   "careers_url": "https://careers.ti.com/en/sites/CX/jobs"
+ },
+ {
+  "name": "Wellfound",
+  "ats": "wellfound",
+  "roles": ["data-scientist", "machine-learning-engineer", "artificial-intelligence-engineer", "data-engineer", "software-engineer"],
+  "careers_url": "https://wellfound.com/jobs"
  }
 ]

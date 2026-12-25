@@ -773,6 +773,49 @@ def gem(c, cutoff):
     return jobs
 
 
+# --- Wellfound (startup jobs; one public "<role> jobs in India" page per role, then each job's page) ---
+# Pages are fetched one at a time with a pause, since Wellfound blocks bursts.
+
+_wellfound_slot = threading.Semaphore(1)
+
+
+def _wellfound_page(url):
+    with _wellfound_slot:
+        r = session.get(url, timeout=TIMEOUT)
+        time.sleep(3)
+    r.raise_for_status()
+    return r.text
+
+
+def wellfound(c, cutoff):
+    jobs, seen = [], set()
+    for role in c["roles"]:
+        page = _wellfound_page(f"https://wellfound.com/role/l/{role}/india")
+        m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+        state = json.loads(m.group(1))["props"]["pageProps"]["apolloState"]["data"] if m else {}
+        owner = {}  # job id -> its startup
+        for v in state.values():
+            if isinstance(v, dict) and v.get("__typename") == "StartupResult":
+                for ref in v.get("highlightedJobListings") or []:
+                    owner[ref.get("__ref", "").split(":")[-1]] = v
+        for v in state.values():
+            if not (isinstance(v, dict) and v.get("__typename") == "JobListingSearchResult") or v["id"] in seen:
+                continue
+            seen.add(v["id"])
+            posted = datetime.fromtimestamp(int(v.get("liveStartAt") or 0), tz=timezone.utc)
+            co = owner.get(v["id"])
+            if posted < cutoff or not co:
+                continue
+            locs = list(v.get("locationNames") or [])
+            if v.get("remote"):
+                locs.append("Remote (" + ", ".join(v.get("acceptedRemoteLocationNames") or []) + ")")
+            jobs.append(Job(co["name"], f"https://wellfound.com/company/{co['slug']}/jobs", v["title"],
+                            f"https://wellfound.com/jobs/{v['id']}-{v['slug']}", " | ".join(locs), posted,
+                            _detail={"kind": "wellfound", "url": f"https://wellfound.com/jobs/{v['id']}-{v['slug']}",
+                                     "exp": v.get("yearsExperienceMin")}))
+    return jobs
+
+
 def _mark_remote_india(jobs):
     """India-based companies often list a role as just "Remote"; for them that means remote within India."""
     for j in jobs:
@@ -790,7 +833,7 @@ def fetch_company(c, cutoff, max_days):
                 "successfactors": successfactors, "mercedes": mercedes, "peoplestrong": peoplestrong,
                 "oracle": oracle, "eightfold": eightfold, "jibe": jibe, "amazon": amazon, "ibm": ibm,
                 "keka": keka, "freshteam": freshteam, "workable": workable, "rippling": rippling,
-                "jobpages": jobpages, "ainterviews": ainterviews, "gem": gem, "juspay": juspay, "apple": apple}[c["ats"]](c, cutoff)
+                "jobpages": jobpages, "ainterviews": ainterviews, "gem": gem, "juspay": juspay, "apple": apple, "wellfound": wellfound}[c["ats"]](c, cutoff)
     return _mark_remote_india(jobs) if c.get("remote_india") else jobs
 
 
@@ -807,6 +850,11 @@ def load_description(job: Job) -> None:
             time.sleep(2 + 3 * attempt)
         r.raise_for_status()
         job.description = strip_html(re.sub(r"<(script|style)\b.*?</\1>", " ", r.text, flags=re.S | re.I))
+        return
+    if d["kind"] == "wellfound":
+        ld = _job_posting_ld(_wellfound_page(d["url"])) or {}
+        exp = d["exp"]
+        job.description = (f"Required experience: {exp} years\n" if exp is not None else "") + strip_html(ld.get("description") or "")
         return
     if d["kind"] == "apple":
         r = session.get(d["url"], timeout=TIMEOUT)
